@@ -268,6 +268,49 @@ CLI は通常の十進表記、科学表記（`e` / `E`）、3 桁区切りの�
 | L34 | `unit --quantity '210GPa'` | `pressure (Pa)`（値付きでも単位部分で判定する） |
 | L35 | `unit '1,00K'`, `unit 'K1'` | 非ゼロ終了（数値エラー、未登録単位） |
 
+## 10. 物性値の正規化（`normalize`）
+
+資料から抽出した「物性名・値・単位」を、物性ごとの期待次元で検証して保存単位へ変換する。物性名の判定は AI や取り込み側が行い、CLI は次元の検証と変換だけを担う。数値は十進文字列で返し、JSON を読む側で意図せず丸められないようにする。
+
+| ID | 入力 | 期待結果 |
+| --- | --- | --- |
+| N01 | `ParseMeasurement("210GPa")` | 値 `210`、単位 `GPa`、qualifier `exact` |
+| N02 | `ParseMeasurement("≥ 250 MPa")`, `ParseMeasurement(">=250MPa")` | qualifier `gte`、値 `250`、単位 `MPa` |
+| N03 | `ParseMeasurement("<= 5 mm")`, `ParseMeasurement("> 0.2")` | 順に qualifier `lte`（`mm`）、`gt`（無次元） |
+| N04 | `ParseMeasurement("190–210 GPa")`, `ParseMeasurement("190-210GPa")`, `ParseMeasurement("190 - 210 GPa")` | qualifier `range`、下限 `190`、上限 `210`、単位 `GPa` |
+| N05 | `ParseMeasurement("-40 °C")`, `ParseMeasurement("1e-3m")` | 範囲ではなく単一値（負数・指数の `-` を範囲と誤認しない） |
+| N06 | `ParseMeasurement("−40 °C")` | Unicode マイナス `−` を `-` として読む |
+| N07 | `ParseMeasurement("kg·m⁻³")` | 値 `1`、単位 `kg/m^3`（Unicode の中黒と上付き指数） |
+| N08 | `ParseMeasurement("N/mm²")` | 値 `1`、単位 `N/mm^2` |
+| N09 | `ParseMeasurement("≥")`, `ParseMeasurement("190-")`, `ParseMeasurement("")` | 不正な測定値として拒否する |
+| N10 | `Normalize("210 GPa", youngs_modulus)` | `210000000000 Pa` |
+| N11 | `Normalize("250 MPa", yield_strength)`, `Normalize("0.3", poisson_ratio)` | `250000000 Pa`、`0.3 1` |
+| N12 | `Normalize("7.85 g/cm³", density)` | `7850 kg/m^3` |
+| N13 | `Normalize("210 GPa", density)` | 次元不一致で拒否する（単位から物性名は決めない） |
+| N14 | `Normalize("0.3 MPa", poisson_ratio)` | 次元不一致で拒否する |
+| N15 | `Normalize("190-210 GPa", youngs_modulus)` | 範囲として下限 `190000000000`、上限 `210000000000` を返す（平均にしない） |
+| N16 | `Normalize("≥ 250 MPa", proof_stress_0_2)` | qualifier `gte` を保持する |
+| N17 | `NormalizeTo("7.85 g/cm³", density, "t/mm^3")` | `0.00000000785 t/mm^3`（CAE 系への出力） |
+| N18 | `NormalizeTo("210 GPa", youngs_modulus, "N/mm^2")` | `210000 N/mm^2` |
+| N19 | `Normalize("1420 °C", melting_point)` | `1693.15 K`（絶対温度のオフセット） |
+| N20 | `Normalize("12e-6 1/K", thermal_expansion)` | `0.000012 1/K` |
+| N21 | `LookupProperty("youngs_modulus")` | 次元 `L^-1*M*T^-2`、保存単位 `Pa` |
+| N22 | `Properties()` | 表のコピーを返す。すべての保存単位が解釈でき、次元が一致する |
+| N23 | `Normalize` に `--from-unit` 相当（単位なしの値 + 列見出しの単位） | 単位を補って変換する。本文にも単位がある場合は衝突として拒否する |
+
+| ID | コマンド | 期待結果 |
+| --- | --- | --- |
+| L40 | `unit normalize '210GPa' --property youngs_modulus` | `youngs_modulus = 210000000000 Pa` |
+| L41 | `unit normalize '≥ 250 MPa' --property proof_stress_0_2 --json` | JSON に `"qualifier":"gte"`, `"values":["250000000"]`, `"unit":"Pa"` |
+| L42 | `unit normalize '210 GPa' --property density` | 非ゼロ終了。`dimension_mismatch` を返す |
+| L43 | `unit normalize '7.85' --property density --from-unit 'g/cm^3'` | `density = 7850 kg/m^3` |
+| L44 | `unit normalize '210 GPa' --property density --from-unit MPa` | 非ゼロ終了。単位の衝突として拒否する |
+| L45 | `unit normalize '190-210 GPa' --property youngs_modulus --json` | `"qualifier":"range"`, `"values":["190000000000","210000000000"]` |
+| L46 | `unit normalize '7.85 g/cm³' --property density --to-unit 't/mm^3'` | `density = 0.00000000785 t/mm^3` |
+| L47 | `unit properties`, `unit properties --json` | 物性キー・名前・次元・保存単位の一覧 |
+| L48 | `unit normalize '210GPa'` | 非ゼロ終了（`--property` がない） |
+| L49 | `unit normalize --batch` に JSONL 2 行（正常・異常） | 2 行の JSON を出力し、異常行は `"error":{"code":...}`。終了コードは `1` |
+
 ## 追加仕様を決めてからテストする項目
 
 - 温度の追加仕様：華氏とその温度差、温度差記号の別表記、絶対零度未満を入力時に拒否するか。
@@ -295,6 +338,9 @@ CLI は通常の十進表記、科学表記（`e` / `E`）、3 桁区切りの�
 | 字句解析・構文解析の内部 | `internal/lexer/lexer_test.go`、`internal/parser/parser_test.go`（トークン列・構文木・エラー位置） |
 | 次元・レジストリの内部 | `internal/dim/dim_test.go`、`internal/registry/registry_test.go` |
 | 物理量・定数 | `quantity_test.go`、`constant_test.go` |
+| 測定値・正規化（N01–N23） | `test/measure_test.go`、`test/normalize_test.go` |
+| 物性の定義・エラーコード | `test/normalize_test.go` |
+| `normalize` / `properties` / `--json` / `--batch`（L40–L49） | `internal/cli/cli_test.go` |
 
 実装で確定した挙動:
 

@@ -50,6 +50,7 @@ func (e *Error) Error() string {
 //	factor   := primary ("^" INTEGER)?
 //	primary  := SYMBOL | "(" product ")"
 func Parse(src string) (*Expr, error) {
+	src = lexer.Normalize(src)
 	if src == "" {
 		return nil, &Error{Pos: -1, Message: "empty input"}
 	}
@@ -74,6 +75,7 @@ func Parse(src string) (*Expr, error) {
 //
 // 数値の検証（桁区切りや指数）は呼び出し側で Value を解釈して行う。
 func ParseQuantity(src string) (*Quantity, error) {
+	src = lexer.Normalize(src)
 	if src == "" {
 		return nil, &Error{Pos: -1, Message: "empty input"}
 	}

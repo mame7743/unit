@@ -39,6 +39,9 @@ $ unit --si-base <value> <from>
 $ unit --quantity <unit>
 $ unit --constant <key> [<to>]
 $ unit --constants
+$ unit normalize <value+unit> --property <key> [--json]
+$ unit normalize --batch [--json]
+$ unit properties [--json]
 ```
 
 数値は `1000`、`1.0E6`、`1,000` の形で書ける。カンマは整数部の 3 桁区切りに限る。
@@ -92,6 +95,40 @@ $ unit --constants             # 一覧
 ```
 
 値は定義値の十進表記で保持し、`big.Rat` を経由して変換する。
+
+### 物性値の正規化
+
+資料から抽出した物性値を、物性ごとの期待次元で検証して保存単位へ変換する。
+物性名の判定は AI や取り込み側が行い、CLI は次元の検証と変換だけを担う。
+値は十進文字列で返すため、JSON を読む側で意図せず丸められない。
+
+```console
+$ unit normalize '210GPa' --property youngs_modulus
+youngs_modulus = 210000000000 Pa
+
+$ unit normalize '≥ 250 MPa' --property proof_stress_0_2 --json
+{"property":"proof_stress_0_2","name":"0.2% proof stress","qualifier":"gte","values":["250000000"],"unit":"Pa","raw":"≥ 250 MPa"}
+
+$ unit normalize '210 GPa' --property density
+unit: dimension mismatch: "210 GPa" (L^-1*M*T^-2) is not density (L^-3*M)
+
+$ unit normalize '7.85 g/cm³' --property density --to-unit 't/mm^3'
+density = 0.00000000785 t/mm^3
+
+$ unit properties --json
+```
+
+- **質**: `≥` `≤` `>` `<` `~` を qualifier として保持し、範囲 `190–210` は下限と上限を別々に返す。平均や代表値に置き換えない。
+- **単位の補完**: 表の列見出しにだけ単位がある場合は `--from-unit 'g/cm^3'` で補う。本文にも単位があれば衝突として拒否する。
+- **表記**: `N/mm²`、`kg·m⁻³`、`s⁻¹`、`−40 °C` のようなデータシート表記を読める。
+- **バッチ**: `unit normalize --batch` は標準入力の JSON 行を処理し、失敗行は `"error":{"code":...}` を返して残りを継続する（失敗が 1 件でもあれば終了コード `1`）。
+
+```console
+$ printf '%s\n' '{"id":"a","value":"210GPa","property":"youngs_modulus"}' \
+    '{"id":"b","value":"210 GPa","property":"density"}' | unit normalize --batch
+{"id":"a","property":"youngs_modulus",...,"unit":"Pa","raw":"210GPa"}
+{"id":"b","error":{"code":"dimension_mismatch",...}}
+```
 
 ```console
 $ unit 1 km m          # 1000 m
@@ -152,6 +189,10 @@ k, _ := unit.ConvertRat(v, "°C", "K") // 233.15
 | `ErrOutOfRange` | float64 で表現できない |
 | `ErrUnknownQuantity` | 次元に対応する物理量がない |
 | `ErrUnknownConstant` | 定数の表にない名前 |
+| `ErrUnknownProperty` | 物性の表にないキー |
+| `ErrConflictingUnit` | 測定値の単位と指定した単位が衝突 |
+
+`unit.ErrorCode(err)` は、これらのエラーを `unknown_unit` `dimension_mismatch` `invalid_number` `conflicting_units` などのコードに変換する。
 
 ## 実装構成
 
@@ -171,6 +212,7 @@ k, _ := unit.ConvertRat(v, "°C", "K") // 233.15
 │   ├── dim/         SI 基本単位の指数ベクトル
 │   ├── lexer/       字句解析（トークン列）
 │   ├── parser/      再帰下降パーサー（構文木とエラー位置）
+│   ├── property/    物性の期待次元と保存単位
 │   └── registry/    単位記号と SI 接頭語の対応表
 ├── test/            外部テスト（公開 API とビルドした CLI を検証）
 └── docs/            テストケース一覧
@@ -190,6 +232,9 @@ k, _ := unit.ConvertRat(v, "°C", "K") // 233.15
 | `quantity.go` | 次元 → 物理量 → SI 単位の対応表（面積・速度・粘度・熱伝導率など） |
 | `constant.go` | 物理定数（`g0`, `c`, `atm`, `h`, `k`, `NA`, `e`, `R`, `sigma`）と変換 |
 | `internal/registry` | 単位記号と接頭語 1 段の解決。倍率は正確な `*big.Rat` |
+| `internal/property` | 物性キー・期待次元・保存単位の対応表 |
+| `measure.go` | qualifier（`≥` など）と範囲の解釈 |
+| `normalize.go` | 次元検証、保存単位への変換、エラーコード |
 | `internal/cli` | 引数・フラグの解釈と出力。`Run(args, stdout, stderr) int` で終了コードを返す |
 | `cmd/unit` | `os.Exit(cli.Run(...))` だけのエントリポイント |
 | `internal/dim` | 次元ベクトルの加減・累乗・表示 |
@@ -242,7 +287,7 @@ $ go test -coverpkg=./... ./... -cover           # カバレッジ
 
 | 置き場所 | 対象 |
 | --- | --- |
-| `test/` | 公開 API の変換・数値・SI・物理量・定数、ビルドした CLI の結合テスト |
+| `test/` | 公開 API の変換・数値・SI・物理量・定数・正規化、ビルドした CLI の結合テスト |
 | `internal/*` | 字句解析・構文解析・レジストリ・次元の内部挙動 |
 | `internal/cli` | フラグ・引数・終了コード・出力 |
 

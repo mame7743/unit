@@ -18,6 +18,9 @@ const usage = `usage: unit <value> <from> <to>
        unit --quantity <unit>
        unit --constant <key> [<to>]
        unit --constants
+       unit normalize <value+unit> --property <key> [--json]
+       unit normalize --batch [--json]
+       unit properties [--json]
 
 Convert a value between compatible units.
 
@@ -26,6 +29,13 @@ Convert a value between compatible units.
   --quantity  print the physical quantity of a unit
   --constant  print a physical constant, optionally converted
   --constants list the known constants
+
+normalize options:
+  --property <key>  property key that defines the expected dimension
+  --from-unit <u>   unit for values taken from a table header
+  --to-unit <u>     output unit (for example N/mm^2 or t/mm^3)
+  --json            print JSON instead of text
+  --batch           read JSON lines from stdin
 
 Examples:
   unit 1 km m            -> 1000 m
@@ -40,6 +50,9 @@ Examples:
   unit --quantity GPa    -> pressure (Pa)
   unit --constant g0     -> 9.80665 m/s^2
   unit --constant g0 'mm/s^2'
+  unit normalize '210GPa' --property youngs_modulus
+  unit normalize '>= 250 MPa' --property yield_strength --json
+  unit properties --json
 
 Values may be written as 1000, 1.0E6, or 1,000.
 `
@@ -54,10 +67,18 @@ const (
 )
 
 // Run は CLI を 1 回実行し、終了コードを返す。
-func Run(args []string, stdout, stderr io.Writer) int {
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprint(stdout, usage)
 		return 0
+	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "normalize":
+			return runNormalize(args[1:], stdin, stdout, stderr)
+		case "properties":
+			return runProperties(args[1:], stdout, stderr)
+		}
 	}
 
 	mode := modeDirect

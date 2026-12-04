@@ -23,6 +23,10 @@ var (
 	ErrUnknownQuantity = errors.New("unknown physical quantity")
 	// ErrUnknownConstant は定数の表にない名前を指定した場合に返る。
 	ErrUnknownConstant = errors.New("unknown constant")
+	// ErrUnknownProperty は物性の表にないキーを指定した場合に返る。
+	ErrUnknownProperty = errors.New("unknown property")
+	// ErrConflictingUnit は測定値の単位と指定した単位が衝突する場合に返る。
+	ErrConflictingUnit = errors.New("conflicting units")
 )
 
 // syntaxError は構文エラーを表す。メッセージは "invalid unit expression"。

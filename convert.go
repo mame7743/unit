@@ -51,16 +51,16 @@ func convertRat(v *big.Rat, from, to string, binaryOffsets bool) (float64, error
 	return convertUnitsRat(v, f, t, binaryOffsets)
 }
 
-// convertUnitsRat は有理数の値と解釈済みの単位から変換結果を返す。
-func convertUnitsRat(v *big.Rat, from, to Unit, binaryOffsets bool) (float64, error) {
+// exactConvert は有理数の値を単位間で移す。丸めは行わない。
+func exactConvert(v *big.Rat, from, to Unit, binaryOffsets bool) (*big.Rat, error) {
 	if from.Dim != to.Dim {
-		return 0, fmt.Errorf("%w: %q (%s) cannot be converted to %q (%s)", ErrDimensionMismatch, from.Symbol, from.Dim, to.Symbol, to.Dim)
+		return nil, fmt.Errorf("%w: %q (%s) cannot be converted to %q (%s)", ErrDimensionMismatch, from.Symbol, from.Dim, to.Symbol, to.Dim)
 	}
 	if from.simple && to.simple && from.Absolute != to.Absolute {
-		return 0, fmt.Errorf("%w: %q cannot be converted to %q", ErrTemperatureMode, from.Symbol, to.Symbol)
+		return nil, fmt.Errorf("%w: %q cannot be converted to %q", ErrTemperatureMode, from.Symbol, to.Symbol)
 	}
 	if from.ratio == nil || to.ratio == nil {
-		return 0, fmt.Errorf("%w: unit was not built by Parse", ErrUnknownUnit)
+		return nil, fmt.Errorf("%w: unit was not built by Parse", ErrUnknownUnit)
 	}
 
 	result := new(big.Rat).Mul(v, from.ratio)
@@ -72,7 +72,15 @@ func convertUnitsRat(v *big.Rat, from, to Unit, binaryOffsets bool) (float64, er
 		result.Add(result, orZero(fromOffset))
 		result.Sub(result, orZero(toOffset))
 	}
-	result.Quo(result, to.ratio)
+	return result.Quo(result, to.ratio), nil
+}
+
+// convertUnitsRat は有理数の値と解釈済みの単位から変換結果を返す。
+func convertUnitsRat(v *big.Rat, from, to Unit, binaryOffsets bool) (float64, error) {
+	result, err := exactConvert(v, from, to, binaryOffsets)
+	if err != nil {
+		return 0, err
+	}
 
 	out, _ := result.Float64()
 	if math.IsInf(out, 0) {

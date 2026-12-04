@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -33,8 +34,13 @@ type cliResult struct {
 
 func runCLI(t *testing.T, args ...string) cliResult {
 	t.Helper()
+	return runCLIStdin(t, "", args...)
+}
+
+func runCLIStdin(t *testing.T, input string, args ...string) cliResult {
+	t.Helper()
 	var stdout, stderr strings.Builder
-	code := cli.Run(args, &stdout, &stderr)
+	code := cli.Run(args, strings.NewReader(input), &stdout, &stderr)
 	return cliResult{stdout: stdout.String(), stderr: stderr.String(), code: code}
 }
 
@@ -396,5 +402,199 @@ func TestCLICombinedValueUnitErrors(t *testing.T) {
 				t.Fatal("stderr is empty, want an error message")
 			}
 		})
+	}
+}
+
+func TestCLINormalize(t *testing.T) {
+	cases := []struct {
+		args   []string
+		stdout string
+	}{
+		{[]string{"normalize", "210GPa", "--property", "youngs_modulus"}, "youngs_modulus = 210000000000 Pa\n"},
+		{[]string{"normalize", ">= 250 MPa", "--property", "proof_stress_0_2"}, "proof_stress_0_2 >= 250000000 Pa\n"},
+		{[]string{"normalize", "190-210 GPa", "--property", "youngs_modulus"}, "youngs_modulus 190000000000..210000000000 Pa\n"},
+		{[]string{"normalize", "0.3", "--property", "poisson_ratio"}, "poisson_ratio = 0.3 1\n"},
+		{[]string{"normalize", "7.85 g/cm³", "--property", "density"}, "density = 7850 kg/m^3\n"},
+		{[]string{"normalize", "7.85", "--property", "density", "--from-unit", "g/cm^3"}, "density = 7850 kg/m^3\n"},
+		{[]string{"normalize", "7.85 g/cm³", "--property", "density", "--to-unit", "t/mm^3"}, "density = 0.00000000785 t/mm^3\n"},
+		{[]string{"normalize", "210 GPa", "--property", "youngs_modulus", "--to-unit=N/mm^2"}, "youngs_modulus = 210000 N/mm^2\n"},
+	}
+	for _, c := range cases {
+		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
+			r := runCLI(t, c.args...)
+			if r.code != 0 {
+				t.Fatalf("exit code = %d, want 0 (stderr: %s)", r.code, r.stderr)
+			}
+			if r.stdout != c.stdout {
+				t.Fatalf("stdout = %q, want %q", r.stdout, c.stdout)
+			}
+		})
+	}
+}
+
+func TestCLINormalizeJSON(t *testing.T) {
+	r := runCLI(t, "normalize", ">= 250 MPa", "--property", "proof_stress_0_2", "--json")
+	if r.code != 0 {
+		t.Fatalf("exit code = %d (stderr: %s)", r.code, r.stderr)
+	}
+	var line map[string]any
+	if err := json.Unmarshal([]byte(r.stdout), &line); err != nil {
+		t.Fatalf("stdout %q is not JSON: %v", r.stdout, err)
+	}
+	if line["qualifier"] != "gte" || line["unit"] != "Pa" {
+		t.Fatalf("line = %v", line)
+	}
+	values, _ := line["values"].([]any)
+	if len(values) != 1 || values[0] != "250000000" {
+		t.Fatalf("values = %v", line["values"])
+	}
+
+	rangeRes := runCLI(t, "normalize", "190-210 GPa", "--property", "youngs_modulus", "--json")
+	var rangeLine map[string]any
+	if err := json.Unmarshal([]byte(rangeRes.stdout), &rangeLine); err != nil {
+		t.Fatalf("stdout %q is not JSON: %v", rangeRes.stdout, err)
+	}
+	if rangeLine["qualifier"] != "range" {
+		t.Fatalf("qualifier = %v", rangeLine["qualifier"])
+	}
+	rangeValues, _ := rangeLine["values"].([]any)
+	if len(rangeValues) != 2 || rangeValues[0] != "190000000000" || rangeValues[1] != "210000000000" {
+		t.Fatalf("values = %v", rangeLine["values"])
+	}
+}
+
+func TestCLINormalizeErrors(t *testing.T) {
+	cases := map[string][]string{
+		"dimension mismatch": {"normalize", "210 GPa", "--property", "density"},
+		"unknown property":   {"normalize", "210 GPa", "--property", "nope"},
+		"missing property":   {"normalize", "210GPa"},
+		"unit conflict":      {"normalize", "210 GPa", "--property", "density", "--from-unit", "MPa"},
+		"bad measurement":    {"normalize", "≥", "--property", "yield_strength"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := runCLI(t, args...)
+			if r.code == 0 {
+				t.Fatalf("exit code = 0, want non-zero (stdout: %q)", r.stdout)
+			}
+			if r.stdout != "" {
+				t.Fatalf("stdout = %q, want empty", r.stdout)
+			}
+			if strings.TrimSpace(r.stderr) == "" {
+				t.Fatal("stderr is empty, want an error message")
+			}
+		})
+	}
+
+	t.Run("json error code", func(t *testing.T) {
+		r := runCLI(t, "normalize", "210 GPa", "--property", "density", "--json")
+		if r.code == 0 {
+			t.Fatal("exit code = 0, want non-zero")
+		}
+		var line struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(r.stdout), &line); err != nil {
+			t.Fatalf("stdout %q is not JSON: %v", r.stdout, err)
+		}
+		if line.Error.Code != "dimension_mismatch" {
+			t.Fatalf("code = %q, want dimension_mismatch", line.Error.Code)
+		}
+	})
+}
+
+func TestCLIProperties(t *testing.T) {
+	text := runCLI(t, "properties")
+	if text.code != 0 {
+		t.Fatalf("exit code = %d (stderr: %s)", text.code, text.stderr)
+	}
+	for _, want := range []string{"youngs_modulus", "density", "Pa", "kg/m^3"} {
+		if !strings.Contains(text.stdout, want) {
+			t.Fatalf("stdout = %q, want it to contain %q", text.stdout, want)
+		}
+	}
+
+	jsonRes := runCLI(t, "properties", "--json")
+	if jsonRes.code != 0 {
+		t.Fatalf("exit code = %d (stderr: %s)", jsonRes.code, jsonRes.stderr)
+	}
+	var list []struct {
+		Key       string `json:"key"`
+		Dimension string `json:"dimension"`
+		Unit      string `json:"unit"`
+	}
+	if err := json.Unmarshal([]byte(jsonRes.stdout), &list); err != nil {
+		t.Fatalf("stdout %q is not JSON: %v", jsonRes.stdout, err)
+	}
+	if len(list) == 0 {
+		t.Fatal("properties --json is empty")
+	}
+	if list[0].Key != "youngs_modulus" || list[0].Dimension != "L^-1*M*T^-2" || list[0].Unit != "Pa" {
+		t.Fatalf("first property = %+v", list[0])
+	}
+}
+
+func TestCLINormalizeBatch(t *testing.T) {
+	input := strings.Join([]string{
+		`{"id":"a","value":"210GPa","property":"youngs_modulus"}`,
+		`{"id":"b","value":"210 GPa","property":"density"}`,
+		`{"id":"c","value":"7.85","property":"density","from_unit":"g/cm^3"}`,
+		`not json`,
+	}, "\n")
+
+	r := runCLIStdin(t, input, "normalize", "--batch")
+	if r.code != 1 {
+		t.Fatalf("exit code = %d, want 1 (stderr: %s)", r.code, r.stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(r.stdout), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("got %d lines, want 4: %q", len(lines), r.stdout)
+	}
+
+	var first map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatalf("line 0: %v", err)
+	}
+	if first["id"] != "a" || first["unit"] != "Pa" {
+		t.Fatalf("line 0 = %v", first)
+	}
+
+	var second map[string]any
+	if err := json.Unmarshal([]byte(lines[1]), &second); err != nil {
+		t.Fatalf("line 1: %v", err)
+	}
+	errObj, _ := second["error"].(map[string]any)
+	if errObj == nil || errObj["code"] != "dimension_mismatch" {
+		t.Fatalf("line 1 = %v", second)
+	}
+
+	var third map[string]any
+	if err := json.Unmarshal([]byte(lines[2]), &third); err != nil {
+		t.Fatalf("line 2: %v", err)
+	}
+	values, _ := third["values"].([]any)
+	if len(values) != 1 || values[0] != "7850" {
+		t.Fatalf("line 2 = %v", third)
+	}
+
+	var fourth map[string]any
+	if err := json.Unmarshal([]byte(lines[3]), &fourth); err != nil {
+		t.Fatalf("line 3: %v", err)
+	}
+	errObj, _ = fourth["error"].(map[string]any)
+	if errObj == nil || errObj["code"] != "invalid_json" {
+		t.Fatalf("line 3 = %v", fourth)
+	}
+}
+
+func TestCLINormalizeBatchEmpty(t *testing.T) {
+	r := runCLIStdin(t, "", "normalize", "--batch")
+	if r.code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", r.code, r.stderr)
+	}
+	if r.stdout != "" {
+		t.Fatalf("stdout = %q, want empty", r.stdout)
 	}
 }
