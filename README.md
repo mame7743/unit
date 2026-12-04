@@ -1,5 +1,9 @@
 # unit
 
+[![CI](https://github.com/mame7743/unit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mame7743/unit/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mame7743/unit.svg)](https://pkg.go.dev/github.com/mame7743/unit)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A lightweight library for physical unit conversion and dimensional analysis, focused on engineering and CAE applications.
 
 構造解析で使う材料物性（ヤング率・降伏応力・密度・ポアソン比・線膨張係数）の
@@ -24,9 +28,13 @@ $ unit --si-base 1 N
 
 ## インストール
 
+[Go](https://go.dev/dl/) 1.27.1 以降が必要です（最低バージョンは [`go.mod`](go.mod) を参照）。
+
 ```console
 $ go install github.com/mame7743/unit/cmd/unit@latest
 ```
+
+Go ライブラリとして使う場合は `go get github.com/mame7743/unit` で追加できます。
 
 ## CLI
 
@@ -235,7 +243,7 @@ k, _ := unit.ConvertRat(v, "°C", "K") // 233.15
 | `internal/property` | 物性キー・期待次元・保存単位の対応表 |
 | `measure.go` | qualifier（`≥` など）と範囲の解釈 |
 | `normalize.go` | 次元検証、保存単位への変換、エラーコード |
-| `internal/cli` | 引数・フラグの解釈と出力。`Run(args, stdout, stderr) int` で終了コードを返す |
+| `internal/cli` | 引数・フラグの解釈と出力。`Run(args, stdin, stdout, stderr) int` で終了コードを返す |
 | `cmd/unit` | `os.Exit(cli.Run(...))` だけのエントリポイント |
 | `internal/dim` | 次元ベクトルの加減・累乗・表示 |
 | `convert.go` | 次元と温度モードの検証、有理数による変換 |
@@ -275,12 +283,24 @@ $ unit 1 '1/(1/s)' s       # 1 s
 - 温度と温度差は相互変換しない。`°C` は複合単位に使えない。
 - `ppm` は無次元比であり、質量濃度（`kg/m^3` など）への変換は次元不一致として拒否する。
 
-## テスト
+## テスト・CI
+
+[GitHub Actions](https://github.com/mame7743/unit/actions/workflows/ci.yml) は `main` への push・プルリクエストで、Linux・macOS・Windows 上のテストを実行します。Linux では `gofmt`、`go vet`、レース検出も実行します。カバレッジは各実行の Summary に表示され、Artifacts の `go-coverage` からプロファイルを取得できます。
+
+ローカルで確認するには、リポジトリのルートで以下を実行します。`gofmt -l .` は未整形ファイルがなければ何も表示しません。
 
 ```console
-$ go test ./...                                  # すべて
+$ gofmt -l .
+$ go vet ./...
+$ go test ./...
 $ go test ./test -run TestMaterialProperties -v  # 材料物性のケースだけ
-$ go test -coverpkg=./... ./... -cover           # カバレッジ
+```
+
+Linux の CI と同じ方法でレース検出とカバレッジを確認するには、レース検出に対応した環境で次を実行します。
+
+```console
+$ go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
+$ go tool cover -func=coverage.out
 ```
 
 テストは次の 3 層に分かれている。
@@ -295,4 +315,4 @@ $ go test -coverpkg=./... ./... -cover           # カバレッジ
 
 ## ライセンス
 
-LICENSE を参照。
+[MIT License](LICENSE)。

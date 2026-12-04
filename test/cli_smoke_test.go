@@ -1,9 +1,9 @@
 package test
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -11,13 +11,14 @@ import (
 // TestCLIBinary は cmd/unit を実際にビルドして起動する結合テスト。
 // 引数処理の詳細は internal/cli のテストで確認する。
 func TestCLIBinary(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "unit")
+	name := "unit"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bin := filepath.Join(t.TempDir(), name)
 	build := exec.Command("go", "build", "-o", bin, "github.com/mame7743/unit/cmd/unit")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	if err := os.Chmod(bin, 0o755); err != nil {
-		t.Fatalf("chmod: %v", err)
 	}
 
 	cases := []struct {
